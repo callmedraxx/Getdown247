@@ -3,8 +3,12 @@ version: "3.9"
 services:
   app:
     build:
-      context: /Users/0xsigma/wager47bot
+      context: .
+      dockerfile: Dockerfile
     container_name: wager47bot_app
+    restart: unless-stopped
+    env_file:
+      - .env
     environment:
       NODE_ENV: production
       DATABASE_URL: postgres://wager_user:wager_pass@postgres:5432/wager_db
@@ -18,6 +22,7 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: wager47bot_postgres
+    restart: unless-stopped
     environment:
       POSTGRES_USER: wager_user
       POSTGRES_PASSWORD: wager_pass

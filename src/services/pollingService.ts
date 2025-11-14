@@ -39,6 +39,7 @@ interface PollingServiceOptions {
   credentialManager: {
     init(): Promise<void>;
     listCredentials(): Promise<CredentialEventPayload[]>;
+    refreshCredential(username: string): Promise<CredentialEventPayload>;
     on(
       event: "credential:added" | "credential:updated" | "credential:refreshed",
       listener: (payload: CredentialEventPayload) => void
@@ -49,11 +50,14 @@ interface PollingServiceOptions {
   pollIntervalMs?: number;
   requestTimeoutMs?: number;
   wagerOpenBetsUrl?: string;
+  cookieRefreshIntervalMs?: number;
 }
 
 type PollingEvents = {
   "bet:new": { record: BetRecord; credential: CredentialEventPayload };
 };
+
+const COOKIE_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 class ScopedPollingService extends EventEmitter {
   private readonly scope: PollingScope;
@@ -62,6 +66,7 @@ class ScopedPollingService extends EventEmitter {
   private readonly pollIntervalMs: number;
   private readonly requestTimeoutMs: number;
   private readonly wagerOpenBetsUrl: string;
+  private readonly cookieRefreshIntervalMs: number;
   private readonly pollingHandles = new Map<string, PollingHandle>();
   // Track ongoing polls per credential to prevent concurrent polling of the SAME credential
   // Different credentials can poll concurrently - each credential has its own lock
@@ -77,6 +82,7 @@ class ScopedPollingService extends EventEmitter {
     this.requestTimeoutMs =
       options.requestTimeoutMs ?? POLLING_REQUEST_TIMEOUT_MS;
     this.wagerOpenBetsUrl = options.wagerOpenBetsUrl ?? WAGER_OPEN_BETS_URL;
+    this.cookieRefreshIntervalMs = options.cookieRefreshIntervalMs ?? COOKIE_REFRESH_INTERVAL_MS;
   }
 
   override on<TEvent extends keyof PollingEvents>(
@@ -168,6 +174,29 @@ class ScopedPollingService extends EventEmitter {
   ): Promise<void> {
     const username = credential.username;
     
+    // Check if cookie needs refresh (24 hours or error-based)
+    const refreshCheck = this.shouldRefreshCookie(credential);
+    if (refreshCheck.needsRefresh) {
+      try {
+        console.info(
+          `[${this.scope}] Refreshing cookie for credential "${username}" (${refreshCheck.reason})`
+        );
+        const refreshed = await this.credentialManager.refreshCredential(username);
+        // Update the credential in the polling handle
+        const handle = this.pollingHandles.get(username);
+        if (handle) {
+          handle.credential = refreshed;
+        }
+        credential = refreshed; // Use refreshed credential for this poll
+      } catch (error) {
+        console.error(
+          `[${this.scope}] Failed to refresh cookie for credential "${username}":`,
+          error
+        );
+        // Continue with old credential - will retry on next error
+      }
+    }
+    
     // Prevent concurrent polls for the SAME credential
     // This ensures: if credential A polls and gets ticket 123, and before it's saved
     // credential A polls again (500ms later) and also gets ticket 123, we skip the second poll
@@ -188,6 +217,31 @@ class ScopedPollingService extends EventEmitter {
 
     try {
       await pollPromise;
+    } catch (error) {
+      // If poll failed with auth error, refresh cookie and retry once
+      if (this.isAuthError(error)) {
+        try {
+          console.info(
+            `[${this.scope}] Authentication error detected for "${username}", refreshing cookie...`
+          );
+          const refreshed = await this.credentialManager.refreshCredential(username);
+          // Update the credential in the polling handle
+          const handle = this.pollingHandles.get(username);
+          if (handle) {
+            handle.credential = refreshed;
+          }
+          // Retry poll with refreshed credential
+          await this.executePoll(refreshed);
+        } catch (refreshError) {
+          console.error(
+            `[${this.scope}] Failed to refresh cookie after auth error for "${username}":`,
+            refreshError
+          );
+          throw error; // Re-throw original error
+        }
+      } else {
+        throw error; // Re-throw non-auth errors
+      }
     } finally {
       // Only remove if this is still the current poll (not a newer one)
       if (this.activePolls.get(username) === pollPromise) {
@@ -245,6 +299,33 @@ class ScopedPollingService extends EventEmitter {
         `[${this.scope}] No new bets found for ${credential.username}`
       );
     }
+  }
+
+  private shouldRefreshCookie(
+    credential: CredentialEventPayload
+  ): { needsRefresh: boolean; reason?: string } {
+    const now = new Date();
+    const lastVerified = new Date(credential.lastVerifiedAt);
+    const timeSinceLastRefresh = now.getTime() - lastVerified.getTime();
+
+    // Refresh if cookie is older than 24 hours
+    if (timeSinceLastRefresh >= this.cookieRefreshIntervalMs) {
+      return {
+        needsRefresh: true,
+        reason: `cookie is ${Math.round(timeSinceLastRefresh / (60 * 60 * 1000))} hours old`,
+      };
+    }
+
+    return { needsRefresh: false };
+  }
+
+  private isAuthError(error: unknown): boolean {
+    if (axios.isAxiosError(error)) {
+      const status = error.response?.status;
+      // 401 Unauthorized, 403 Forbidden, or any 4xx that might indicate auth issues
+      return status === 401 || status === 403 || (status !== undefined && status >= 400 && status < 500);
+    }
+    return false;
   }
 }
 

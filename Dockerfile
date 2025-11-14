@@ -25,5 +25,5 @@ COPY pm2.config.cjs ./pm2.config.cjs
 
 EXPOSE 4500
 
-CMD ["npm", "run", "start:pm2"]
+CMD ["npm", "run", "start:pm2:runtime"]
 

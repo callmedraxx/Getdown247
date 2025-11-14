@@ -177,8 +177,11 @@ export class TelegramCredentialBotService {
         return;
       }
       this.registerChat(chatId);
+      const scopeName = this.scope === "main" ? "Main" : "Angels";
       await ctx.reply(
-        `Hello! You are managing ${this.scope === "main" ? "Main" : "Angels"} credentials.`,
+        `👋 Welcome to the Wager47 Bot!\n\n` +
+        `Get started by adding your account credentials to begin tracking your open bets. ` +
+        `Use the menu below to manage your credentials and view your bets.`,
         this.buildMenuKeyboard()
       );
     });
