@@ -1,5 +1,5 @@
 import { Pool } from "pg";
-import { BetRecord, BetStore, OpenBet } from "../types/bet";
+import { BetRecord, BetStore, BetStoreFilterOptions, OpenBet } from "../types/bet";
 
 export class BetPostgresStore implements BetStore {
   private readonly pool: Pool;
@@ -175,6 +175,99 @@ export class BetPostgresStore implements BetStore {
       `DELETE FROM ${this.tableName} WHERE credential_username = $1`,
       [credentialUsername]
     );
+  }
+
+  async getAllBets(filter?: BetStoreFilterOptions): Promise<BetRecord[]> {
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    let paramIndex = 1;
+
+    if (filter?.endDateBefore) {
+      conditions.push(`game_date_time < $${paramIndex}`);
+      params.push(filter.endDateBefore);
+      paramIndex++;
+    }
+    if (filter?.endDateAfter) {
+      conditions.push(`game_date_time > $${paramIndex}`);
+      params.push(filter.endDateAfter);
+      paramIndex++;
+    }
+    if (filter?.createdAtBefore) {
+      conditions.push(`created_at < $${paramIndex}`);
+      params.push(filter.createdAtBefore);
+      paramIndex++;
+    }
+    if (filter?.createdAtAfter) {
+      conditions.push(`created_at > $${paramIndex}`);
+      params.push(filter.createdAtAfter);
+      paramIndex++;
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+    const result = await this.pool.query(
+      `
+        SELECT 
+          credential_username,
+          ticket_number,
+          id_wager,
+          placed_date,
+          header_description,
+          header_description_lang,
+          risk_amount,
+          win_amount,
+          login_name,
+          game_date_time,
+          id_sport,
+          result,
+          detail_result,
+          detail_description,
+          detail_description_lang,
+          pitcher_change,
+          short_game,
+          id_game,
+          rotation_numbers,
+          time_span_before_game,
+          game_description,
+          created_at
+        FROM ${this.tableName}
+        ${whereClause}
+        ORDER BY created_at DESC
+      `,
+      params
+    );
+
+    return result.rows.map((row) => {
+      const bet: OpenBet = {
+        TicketNumber: Number(row.ticket_number),
+        IdWager: Number(row.id_wager),
+        PlacedDate: row.placed_date,
+        HeaderDescription: row.header_description,
+        HeaderDescriptionLang: row.header_description_lang,
+        RiskAmount: Number(row.risk_amount),
+        WinAmount: Number(row.win_amount),
+        LoginName: row.login_name,
+        GameDateTime: row.game_date_time,
+        IdSport: row.id_sport,
+        Result: row.result,
+        DetailResult: row.detail_result,
+        DetailDescription: row.detail_description,
+        DetailDescriptionLang: row.detail_description_lang,
+        PitcherChange: row.pitcher_change,
+        ShortGame: row.short_game,
+        IdGame: Number(row.id_game),
+        RotationNumbers: row.rotation_numbers,
+        TimeSpanBeforeGame: row.time_span_before_game,
+        GameDescription: row.game_description,
+      };
+
+      return {
+        credentialUsername: row.credential_username,
+        ticketNumber: Number(row.ticket_number),
+        bet,
+        createdAt: new Date(row.created_at),
+      };
+    });
   }
 }
 

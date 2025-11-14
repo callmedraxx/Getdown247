@@ -23,7 +23,7 @@ RUN npm ci --omit=dev
 COPY --from=builder /usr/src/app/dist ./dist
 COPY pm2.config.cjs ./pm2.config.cjs
 
-EXPOSE 3000
+EXPOSE 4500
 
 CMD ["npm", "run", "start:pm2"]
 

@@ -1,4 +1,4 @@
-import { BetRecord, BetStore, OpenBet } from "../types/bet";
+import { BetRecord, BetStore, BetStoreFilterOptions, OpenBet } from "../types/bet";
 
 export class BetInMemoryStore implements BetStore {
   // Map<credentialUsername, Map<ticketNumber, BetRecord>>
@@ -68,6 +68,44 @@ export class BetInMemoryStore implements BetStore {
     }
     this.store.delete(credentialUsername);
     this.locks.delete(credentialUsername);
+  }
+
+  async getAllBets(filter?: BetStoreFilterOptions): Promise<BetRecord[]> {
+    const allRecords: BetRecord[] = [];
+    
+    // Collect all records from all credentials
+    for (const credentialMap of this.store.values()) {
+      for (const record of credentialMap.values()) {
+        allRecords.push(record);
+      }
+    }
+
+    // Apply filters
+    return allRecords.filter((record) => {
+      if (filter?.endDateBefore) {
+        const gameDate = new Date(record.bet.GameDateTime);
+        if (gameDate >= filter.endDateBefore) {
+          return false;
+        }
+      }
+      if (filter?.endDateAfter) {
+        const gameDate = new Date(record.bet.GameDateTime);
+        if (gameDate <= filter.endDateAfter) {
+          return false;
+        }
+      }
+      if (filter?.createdAtBefore) {
+        if (record.createdAt >= filter.createdAtBefore) {
+          return false;
+        }
+      }
+      if (filter?.createdAtAfter) {
+        if (record.createdAt <= filter.createdAtAfter) {
+          return false;
+        }
+      }
+      return true;
+    }).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   }
 }
 

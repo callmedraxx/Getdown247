@@ -28,6 +28,13 @@ export interface ParsedBetDescription {
   cleanDescription: string;
 }
 
+export interface BetStoreFilterOptions {
+  endDateBefore?: Date;
+  endDateAfter?: Date;
+  createdAtBefore?: Date;
+  createdAtAfter?: Date;
+}
+
 export interface BetStore {
   init(): Promise<void>;
   recordBetIfNew(
@@ -35,6 +42,7 @@ export interface BetStore {
     bet: OpenBet
   ): Promise<BetRecord | null>;
   deleteByCredential(credentialUsername: string): Promise<void>;
+  getAllBets(filter?: BetStoreFilterOptions): Promise<BetRecord[]>;
 }
 
 export interface BetRecord {
