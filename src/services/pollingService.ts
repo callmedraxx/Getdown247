@@ -12,6 +12,7 @@ import {
   CredentialEventPayload,
 } from "./credentialManager";
 import { BetRecord, BetStore, OpenBet } from "../types/bet";
+import { mergeParlayBets } from "../utils/betMerger";
 
 interface PollingHandle {
   timer: NodeJS.Timeout;
@@ -71,6 +72,9 @@ class ScopedPollingService extends EventEmitter {
   // Track ongoing polls per credential to prevent concurrent polling of the SAME credential
   // Different credentials can poll concurrently - each credential has its own lock
   private readonly activePolls = new Map<string, Promise<void>>();
+  // Track when polls started to detect stuck polls
+  private readonly pollStartTimes = new Map<string, number>();
+  private cleanupInterval?: NodeJS.Timeout;
   private initialized = false;
 
   constructor(options: PollingServiceOptions) {
@@ -129,7 +133,52 @@ class ScopedPollingService extends EventEmitter {
       void this.betStore.deleteByCredential(payload.username);
     });
 
+    // Start periodic cleanup to detect and clear stuck polls
+    this.startCleanupInterval();
+
     this.initialized = true;
+  }
+
+  private startCleanupInterval(): void {
+    // Run cleanup every 30 seconds to detect stuck polls
+    this.cleanupInterval = setInterval(() => {
+      this.cleanupStuckPolls();
+    }, 30000);
+  }
+
+  private cleanupStuckPolls(): void {
+    const MAX_POLL_DURATION_MS = this.requestTimeoutMs + 10000; // Request timeout + 10 seconds buffer
+    const now = Date.now();
+    
+    for (const [username, startTime] of this.pollStartTimes.entries()) {
+      const duration = now - startTime;
+      if (duration > MAX_POLL_DURATION_MS) {
+        console.warn(
+          `[${this.scope}] Detected stuck poll for credential "${username}" (running for ${duration}ms), clearing...`
+        );
+        // Force remove from activePolls and pollStartTimes
+        this.activePolls.delete(username);
+        this.pollStartTimes.delete(username);
+      }
+    }
+  }
+
+  stop(): void {
+    // Clear cleanup interval
+    if (this.cleanupInterval) {
+      clearInterval(this.cleanupInterval);
+      this.cleanupInterval = undefined;
+    }
+    
+    // Stop all polling handles
+    for (const handle of this.pollingHandles.values()) {
+      clearInterval(handle.timer);
+    }
+    this.pollingHandles.clear();
+    
+    // Clear active polls tracking
+    this.activePolls.clear();
+    this.pollStartTimes.clear();
   }
 
   notifyNewBet(record: BetRecord, credential: CredentialEventPayload): void {
@@ -209,15 +258,40 @@ class ScopedPollingService extends EventEmitter {
       return;
     }
 
+    // Create a timeout wrapper to ensure the poll always completes
+    // This prevents polls from getting stuck indefinitely
+    const MAX_POLL_DURATION_MS = this.requestTimeoutMs + 5000; // Request timeout + 5 seconds buffer
+    const pollWithTimeout = async (): Promise<void> => {
+      const timeoutPromise = new Promise<void>((_, reject) => {
+        setTimeout(() => {
+          reject(new Error(`Poll timeout after ${MAX_POLL_DURATION_MS}ms for credential "${username}"`));
+        }, MAX_POLL_DURATION_MS);
+      });
+
+      return Promise.race([
+        this.executePoll(credential),
+        timeoutPromise,
+      ]);
+    };
+
     // Create and track the poll promise
     // Note: Different credentials will have different entries in activePolls,
     // allowing them to poll concurrently
-    const pollPromise = this.executePoll(credential);
+    const pollPromise = pollWithTimeout();
     this.activePolls.set(username, pollPromise);
+    this.pollStartTimes.set(username, Date.now());
 
     try {
       await pollPromise;
     } catch (error) {
+      // Log timeout errors specifically
+      if (error instanceof Error && error.message.includes('timeout')) {
+        console.error(
+          `[${this.scope}] Poll timeout for credential "${username}":`,
+          error.message
+        );
+      }
+      
       // If poll failed with auth error, refresh cookie and retry once
       if (this.isAuthError(error)) {
         try {
@@ -230,22 +304,39 @@ class ScopedPollingService extends EventEmitter {
           if (handle) {
             handle.credential = refreshed;
           }
-          // Retry poll with refreshed credential
-          await this.executePoll(refreshed);
+          // Retry poll with refreshed credential (with timeout wrapper)
+          const retryPollWithTimeout = async (): Promise<void> => {
+            const timeoutPromise = new Promise<void>((_, reject) => {
+              setTimeout(() => {
+                reject(new Error(`Retry poll timeout after ${MAX_POLL_DURATION_MS}ms for credential "${username}"`));
+              }, MAX_POLL_DURATION_MS);
+            });
+            return Promise.race([
+              this.executePoll(refreshed),
+              timeoutPromise,
+            ]);
+          };
+          await retryPollWithTimeout();
         } catch (refreshError) {
           console.error(
             `[${this.scope}] Failed to refresh cookie after auth error for "${username}":`,
             refreshError
           );
-          throw error; // Re-throw original error
+          // Don't re-throw - allow polling to continue on next cycle
         }
       } else {
-        throw error; // Re-throw non-auth errors
+        // Log other errors but don't throw - allow polling to continue
+        console.error(
+          `[${this.scope}] Poll error for credential "${username}":`,
+          error instanceof Error ? error.message : String(error)
+        );
       }
     } finally {
+      // Always remove from activePolls to prevent stuck polls
       // Only remove if this is still the current poll (not a newer one)
       if (this.activePolls.get(username) === pollPromise) {
         this.activePolls.delete(username);
+        this.pollStartTimes.delete(username);
       }
     }
   }
@@ -257,44 +348,94 @@ class ScopedPollingService extends EventEmitter {
       `[${this.scope}] Polling credential "${credential.username}"`
     );
 
-    const response = await axios.get(this.wagerOpenBetsUrl, {
-      headers: {
-        ...DEFAULT_HEADERS,
-        Cookie: credential.cookie,
-      },
-      responseType: "json",
-      timeout: this.requestTimeoutMs,
-      validateStatus: (status) => status >= 200 && status < 400,
-    });
+    let response;
+    try {
+      response = await axios.get(this.wagerOpenBetsUrl, {
+        headers: {
+          ...DEFAULT_HEADERS,
+          Cookie: credential.cookie,
+        },
+        responseType: "json",
+        timeout: this.requestTimeoutMs,
+        validateStatus: (status) => status >= 200 && status < 400,
+        maxRedirects: 5, // Allow redirects but check the final URL
+      });
+    } catch (error) {
+      // If we get a redirect error (302), it means cookie expired
+      if (axios.isAxiosError(error) && error.response?.status === 302) {
+        throw new Error('Cookie expired - redirect detected (302)');
+      }
+      throw error;
+    }
+
+    // Check if response was redirected to a different page (indicates expired cookie)
+    const finalUrl = (response.request as any)?.res?.responseUrl || 
+                     (response.request as any)?.responseURL ||
+                     response.config?.url;
+    const requestUrl = this.wagerOpenBetsUrl;
+    if (finalUrl && typeof finalUrl === 'string' && !finalUrl.includes('OpenBetsHelper.aspx')) {
+      // Response was redirected to a different page (likely login page)
+      throw new Error(`Cookie expired - response redirected from ${requestUrl} to ${finalUrl}`);
+    }
 
     const data = response.data as { result?: OpenBet[] };
-    const results = Array.isArray(data.result) ? data.result : [];
+    
+    // Log detailed response info for debugging
+    if (!data || typeof data !== 'object') {
+      console.warn(
+        `[${this.scope}] Unexpected API response format for credential "${credential.username}":`,
+        typeof data,
+        data
+      );
+    }
+    
+    const rawResults = Array.isArray(data.result) ? data.result : [];
+    
+    // Log more details when no results are returned
+    if (rawResults.length === 0) {
+      console.info(
+        `[${this.scope}] Polling credential "${credential.username}" returned 0 raw result(s). Response status: ${response.status}, Response keys: ${data ? Object.keys(data).join(', ') : 'null'}`
+      );
+    } else {
+      console.info(
+        `[${this.scope}] Polling credential "${credential.username}" returned ${rawResults.length} raw result(s)`
+      );
+    }
+
+    // Merge parlay bets (same TicketNumber, different DetailDescription) into single bets
+    const mergedBets = mergeParlayBets(rawResults);
     console.info(
-      `[${this.scope}] Polling credential "${credential.username}" returned ${results.length} result(s)`
+      `[${this.scope}] Merged ${rawResults.length} raw bets into ${mergedBets.length} bet(s) (including parlay merges)`
     );
 
     // Process bets from the same credential sequentially to prevent race conditions
-    // Example: If the same ticket appears twice in the response, we process one at a time
+    // Note: Duplicate detection uses ticket number only (parlay bets are merged before storage)
     // Different credentials process their bets in parallel (each has its own lock in storage)
-    for (const item of results) {
+    for (const bet of mergedBets) {
       const record = await this.betStore.recordBetIfNew(
         credential.username,
-        item
+        bet
       );
 
       if (record) {
+        const descriptionPreview = Array.isArray(bet.DetailDescription)
+          ? `${bet.DetailDescription.length} leg(s)`
+          : bet.DetailDescription.substring(0, 50);
         console.log(
-          `[${this.scope}] Stored new bet for ${record.credentialUsername} with ticket number ${record.ticketNumber}`
+          `[${this.scope}] Stored new bet for ${record.credentialUsername} with ticket number ${record.ticketNumber} (${descriptionPreview}...)`
         );
         this.notifyNewBet(record, credential);
       } else {
+        const descriptionPreview = Array.isArray(bet.DetailDescription)
+          ? `${bet.DetailDescription.length} leg(s)`
+          : bet.DetailDescription.substring(0, 50);
         console.info(
-          `[${this.scope}] Duplicate bet ignored for ${credential.username} (ticket number ${item.TicketNumber})`
+          `[${this.scope}] Duplicate bet ignored for ${credential.username} (ticket ${bet.TicketNumber}, ${descriptionPreview}...)`
         );
       }
     }
 
-    if (results.length === 0) {
+    if (mergedBets.length === 0) {
       console.info(
         `[${this.scope}] No new bets found for ${credential.username}`
       );
@@ -322,8 +463,26 @@ class ScopedPollingService extends EventEmitter {
   private isAuthError(error: unknown): boolean {
     if (axios.isAxiosError(error)) {
       const status = error.response?.status;
-      // 401 Unauthorized, 403 Forbidden, or any 4xx that might indicate auth issues
-      return status === 401 || status === 403 || (status !== undefined && status >= 400 && status < 500);
+      // 302 Redirect, 401 Unauthorized, 403 Forbidden, or any 4xx that might indicate auth issues
+      if (status === 302 || status === 401 || status === 403) {
+        return true;
+      }
+      // Check error message for cookie expiration indicators
+      const errorMessage = error.message || String(error);
+      if (errorMessage.includes('Cookie expired') || errorMessage.includes('redirect')) {
+        return true;
+      }
+      // Any 4xx status might indicate auth issues
+      if (status !== undefined && status >= 400 && status < 500) {
+        return true;
+      }
+    }
+    // Check if it's a regular Error with cookie expiration message
+    if (error instanceof Error) {
+      const errorMessage = error.message || String(error);
+      if (errorMessage.includes('Cookie expired') || errorMessage.includes('redirect')) {
+        return true;
+      }
     }
     return false;
   }

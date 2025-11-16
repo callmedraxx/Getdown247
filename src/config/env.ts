@@ -4,6 +4,7 @@ dotenv.config();
 
 export const NODE_ENV = process.env.NODE_ENV ?? "development";
 export const PORT = Number(process.env.PORT) || 3000;
+export const SERVER_URL = process.env.SERVER_URL; // e.g., http://your-server-ip:4500 or https://api.example.com
 export const DATABASE_URL = process.env.DATABASE_URL;
 export const WAGER_LOGIN_URL =
   process.env.WAGER_LOGIN_URL ?? "http://backend.wager47.com/";

@@ -2,6 +2,7 @@ import { BetRecord, BetStore, BetStoreFilterOptions, OpenBet } from "../types/be
 
 export class BetInMemoryStore implements BetStore {
   // Map<credentialUsername, Map<ticketNumber, BetRecord>>
+  // Uses ticketNumber only as key (parlay bets are merged before storage)
   private readonly store = new Map<string, Map<number, BetRecord>>();
   // Mutex locks per credential to prevent race conditions for the SAME credential
   // Different credentials can write concurrently - each credential has its own lock
@@ -28,6 +29,7 @@ export class BetInMemoryStore implements BetStore {
       const existingMap =
         this.store.get(credentialUsername) ?? new Map<number, BetRecord>();
 
+      // Use ticketNumber only as key (parlay bets are merged before storage)
       // Atomic check: if already exists, return null
       if (existingMap.has(bet.TicketNumber)) {
         return null;
@@ -39,6 +41,7 @@ export class BetInMemoryStore implements BetStore {
         ticketNumber: bet.TicketNumber,
         bet,
         createdAt: new Date(),
+        notificationSent: false,
       };
 
       existingMap.set(bet.TicketNumber, record);
@@ -70,6 +73,27 @@ export class BetInMemoryStore implements BetStore {
     this.locks.delete(credentialUsername);
   }
 
+  async deleteBet(credentialUsername: string, ticketNumber: number): Promise<boolean> {
+    // Wait for any pending operations on this credential
+    const lock = this.locks.get(credentialUsername);
+    if (lock) {
+      await lock;
+    }
+    
+    const existingMap = this.store.get(credentialUsername);
+    if (!existingMap) {
+      return false;
+    }
+    
+    const deleted = existingMap.delete(ticketNumber);
+    if (existingMap.size === 0) {
+      this.store.delete(credentialUsername);
+      this.locks.delete(credentialUsername);
+    }
+    
+    return deleted;
+  }
+
   async getAllBets(filter?: BetStoreFilterOptions): Promise<BetRecord[]> {
     const allRecords: BetRecord[] = [];
     
@@ -83,14 +107,22 @@ export class BetInMemoryStore implements BetStore {
     // Apply filters
     return allRecords.filter((record) => {
       if (filter?.endDateBefore) {
-        const gameDate = new Date(record.bet.GameDateTime);
-        if (gameDate >= filter.endDateBefore) {
+        // For parlay bets, check the earliest game time
+        const gameDateTimes = Array.isArray(record.bet.GameDateTime)
+          ? record.bet.GameDateTime
+          : [record.bet.GameDateTime];
+        const earliestGameDate = new Date(Math.min(...gameDateTimes.map(gt => new Date(gt).getTime())));
+        if (earliestGameDate >= filter.endDateBefore) {
           return false;
         }
       }
       if (filter?.endDateAfter) {
-        const gameDate = new Date(record.bet.GameDateTime);
-        if (gameDate <= filter.endDateAfter) {
+        // For parlay bets, check the latest game time
+        const gameDateTimes = Array.isArray(record.bet.GameDateTime)
+          ? record.bet.GameDateTime
+          : [record.bet.GameDateTime];
+        const latestGameDate = new Date(Math.max(...gameDateTimes.map(gt => new Date(gt).getTime())));
+        if (latestGameDate <= filter.endDateAfter) {
           return false;
         }
       }
@@ -106,6 +138,28 @@ export class BetInMemoryStore implements BetStore {
       }
       return true;
     }).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  }
+
+  async markNotificationSent(
+    credentialUsername: string,
+    ticketNumber: number
+  ): Promise<void> {
+    // In-memory store doesn't track notification status
+    // This is a no-op for in-memory store
+  }
+
+  async getUnsentBets(credentialUsername?: string): Promise<BetRecord[]> {
+    // In-memory store doesn't track notification status
+    // Return empty array as we can't determine unsent bets
+    return [];
+  }
+
+  async isNotificationSent(
+    credentialUsername: string,
+    ticketNumber: number
+  ): Promise<boolean> {
+    // In-memory store doesn't track notification status
+    return false;
   }
 }
 

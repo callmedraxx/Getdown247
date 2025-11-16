@@ -11,12 +11,15 @@ import {
   mainPollingService,
 } from "./pollingService";
 import { TelegramCredentialBotService } from "./telegramBotService";
+import { getChatSubscriptionStore, getBetStore } from "../storage";
 
 export const mainTelegramBotService = new TelegramCredentialBotService({
   token: MAIN_TELEGRAM_BOT_TOKEN,
   scope: "main",
   credentialManager,
   pollingService: mainPollingService,
+  chatSubscriptionStore: getChatSubscriptionStore("main"),
+  betStore: getBetStore("main"),
   managedLabel: "Main",
 });
 
@@ -25,11 +28,14 @@ export const angelTelegramBotService = new TelegramCredentialBotService({
   scope: "angels",
   credentialManager: angelCredentialManager,
   pollingService: angelPollingService,
+  chatSubscriptionStore: getChatSubscriptionStore("angels"),
+  betStore: getBetStore("angels"),
   managedLabel: "Angels",
   readonlySources: [
     {
       id: "main",
       manager: credentialManager,
+      pollingService: mainPollingService,
       label: "Main",
     },
   ],

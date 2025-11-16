@@ -7,12 +7,12 @@ export interface OpenBet {
   RiskAmount: number;
   WinAmount: number;
   LoginName: string;
-  GameDateTime: string;
+  GameDateTime: string | string[]; // Single string for single bets, array for parlay bets (multiple legs with different game times)
   IdSport: string;
   Result: string;
   DetailResult: string;
-  DetailDescription: string;
-  DetailDescriptionLang: string;
+  DetailDescription: string | string[]; // Single string for single bets, array for parlay bets (multiple legs)
+  DetailDescriptionLang: string | string[]; // Single string for single bets, array for parlay bets
   PitcherChange: boolean;
   ShortGame: boolean;
   IdGame: number;
@@ -42,7 +42,11 @@ export interface BetStore {
     bet: OpenBet
   ): Promise<BetRecord | null>;
   deleteByCredential(credentialUsername: string): Promise<void>;
+  deleteBet(credentialUsername: string, ticketNumber: number): Promise<boolean>;
   getAllBets(filter?: BetStoreFilterOptions): Promise<BetRecord[]>;
+  markNotificationSent(credentialUsername: string, ticketNumber: number): Promise<void>;
+  getUnsentBets(credentialUsername?: string): Promise<BetRecord[]>;
+  isNotificationSent(credentialUsername: string, ticketNumber: number): Promise<boolean>;
 }
 
 export interface BetRecord {
@@ -50,5 +54,6 @@ export interface BetRecord {
   ticketNumber: number;
   bet: OpenBet;
   createdAt: Date;
+  notificationSent: boolean;
 }
 

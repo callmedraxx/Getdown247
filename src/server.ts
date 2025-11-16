@@ -3,6 +3,7 @@ import swaggerUi from "swagger-ui-express";
 import { PORT } from "./config/env";
 import credentialsRouter from "./routes/credentials";
 import betsRouter from "./routes/bets";
+import chatSubscriptionsRouter from "./routes/chatSubscriptions";
 import { swaggerSpec } from "./docs/swagger";
 import {
   angelCredentialManager,
@@ -40,6 +41,7 @@ app.get("/", (_req: Request, res: Response) => {
 app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 app.use("/api/credentials", credentialsRouter);
 app.use("/api/bets", betsRouter);
+app.use("/api/chat-subscriptions", chatSubscriptionsRouter);
 
 app.use((_req: Request, res: Response) => {
   res.status(404).json({ error: "Not Found" });

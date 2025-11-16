@@ -1,10 +1,13 @@
 import { DATABASE_URL, USE_IN_MEMORY_STORE } from "../config/env";
 import { BetStore } from "../types/bet";
 import { CredentialStore } from "../types/credential";
+import { ChatSubscriptionStore } from "../types/chatSubscription";
 import { InMemoryCredentialStore } from "./inMemoryCredentialStore";
 import { PostgresCredentialStore } from "./postgresCredentialStore";
 import { BetInMemoryStore } from "./betInMemoryStore";
 import { BetPostgresStore } from "./betPostgresStore";
+import { InMemoryChatSubscriptionStore } from "./inMemoryChatSubscriptionStore";
+import { PostgresChatSubscriptionStore } from "./postgresChatSubscriptionStore";
 
 type StoreScope = "main" | "angels";
 
@@ -18,11 +21,18 @@ const BET_TABLES: Record<StoreScope, string> = {
   angels: "angel_bets",
 };
 
+const CHAT_SUBSCRIPTION_TABLES: Record<StoreScope, string> = {
+  main: "chat_subscriptions",
+  angels: "angel_chat_subscriptions",
+};
+
 type CredentialScope = StoreScope;
 type BetScope = StoreScope;
+type ChatSubscriptionScope = StoreScope;
 
 const credentialStoreCache = new Map<CredentialScope, CredentialStore>();
 const betStoreCache = new Map<BetScope, BetStore>();
+const chatSubscriptionStoreCache = new Map<ChatSubscriptionScope, ChatSubscriptionStore>();
 
 export const getCredentialStore = (
   scope: CredentialScope = "main"
@@ -69,6 +79,31 @@ export const getBetStore = (scope: BetScope = "main"): BetStore => {
   }
 
   betStoreCache.set(scope, store);
+  return store;
+};
+
+export const getChatSubscriptionStore = (
+  scope: ChatSubscriptionScope = "main"
+): ChatSubscriptionStore => {
+  const cached = chatSubscriptionStoreCache.get(scope);
+  if (cached) {
+    return cached;
+  }
+
+  let store: ChatSubscriptionStore;
+
+  if (USE_IN_MEMORY_STORE) {
+    store = new InMemoryChatSubscriptionStore();
+  } else if (DATABASE_URL) {
+    const tableName = CHAT_SUBSCRIPTION_TABLES[scope];
+    store = new PostgresChatSubscriptionStore(DATABASE_URL, tableName);
+  } else {
+    throw new Error(
+      "Unable to resolve chat subscription store. Provide DATABASE_URL or enable in-memory store."
+    );
+  }
+
+  chatSubscriptionStoreCache.set(scope, store);
   return store;
 };
 

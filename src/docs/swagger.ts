@@ -1,6 +1,28 @@
 import path from "path";
 import swaggerJsdoc from "swagger-jsdoc";
-import { PORT } from "../config/env";
+import { PORT, SERVER_URL } from "../config/env";
+
+const servers = [
+  {
+    url: `http://localhost:${PORT}`,
+    description: "Local development server",
+  },
+];
+
+// Add production server if SERVER_URL is provided
+if (SERVER_URL) {
+  servers.push({
+    url: SERVER_URL,
+    description: "Production server",
+  });
+}
+
+// Always add relative URL option - works with any host/IP
+// Swagger UI will use the current host and port
+servers.push({
+  url: "/",
+  description: "Current server (uses current host/IP)",
+});
 
 const definition = {
   openapi: "3.0.3",
@@ -10,12 +32,7 @@ const definition = {
     description:
       "API for managing credential verification against the Wager47 login service.",
   },
-  servers: [
-    {
-      url: `http://localhost:${PORT}`,
-      description: "Local development server",
-    },
-  ],
+  servers,
 };
 
 const routesGlobs = [

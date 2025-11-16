@@ -26,7 +26,10 @@
     "docker:start": "docker compose start",
     "docker:clean": "docker compose down -v",
     "lint": "tsc --noEmit",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "test:angel": "tsx test-angel-notifications.ts",
+    "resend:unsent": "tsx resend-unsent-bets.ts",
+    "mark:nov15": "tsx mark-nov15-sent.ts"
   },
   "keywords": [],
   "author": "",

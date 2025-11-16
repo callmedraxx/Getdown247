@@ -175,3 +175,136 @@ function getDaySuffix(day: number): string {
   }
 }
 
+/**
+ * Determines if a date falls in DST period (EDT) in the US
+ * DST runs from 2nd Sunday in March to 1st Sunday in November
+ */
+function isDST(date: Date): boolean {
+  const year = date.getFullYear();
+  const month = date.getMonth();
+  const day = date.getDate();
+  
+  // DST starts: 2nd Sunday in March
+  // DST ends: 1st Sunday in November
+  
+  // If month is before March or after November, it's EST
+  if (month < 2 || month > 10) {
+    return false;
+  }
+  
+  // If month is April through October, it's definitely DST
+  if (month > 2 && month < 10) {
+    return true;
+  }
+  
+  // March: check if after 2nd Sunday
+  if (month === 2) {
+    // Find 2nd Sunday of March
+    const firstDay = new Date(year, 2, 1).getDay(); // 0 = Sunday
+    const secondSunday = firstDay === 0 ? 8 : 15 - firstDay; // 2nd Sunday
+    return day >= secondSunday;
+  }
+  
+  // November: check if before 1st Sunday
+  if (month === 10) {
+    // Find 1st Sunday of November
+    const firstDay = new Date(year, 10, 1).getDay(); // 0 = Sunday
+    const firstSunday = firstDay === 0 ? 1 : 8 - firstDay; // 1st Sunday
+    return day < firstSunday;
+  }
+  
+  return false;
+}
+
+/**
+ * Parses a date string assuming it's in EST/EDT timezone
+ * Returns a Date object representing that time in UTC
+ */
+function parseDateAsEST(dateString: string): Date | null {
+  const parsed = parseDate(dateString);
+  if (!parsed) {
+    return null;
+  }
+  
+  // Extract date components
+  const year = parsed.getFullYear();
+  const month = parsed.getMonth();
+  const day = parsed.getDate();
+  const hours = parsed.getHours();
+  const minutes = parsed.getMinutes();
+  const seconds = parsed.getSeconds();
+  
+  // Create a date object to check DST
+  const checkDate = new Date(year, month, day, hours, minutes, seconds);
+  const dst = isDST(checkDate);
+  
+  // EST is UTC-5 (300 minutes), EDT is UTC-4 (240 minutes)
+  // Negative because EST is behind UTC
+  const estOffsetMinutes = dst ? -240 : -300;
+  
+  // Create ISO string with EST/EDT offset
+  const offsetHours = Math.floor(Math.abs(estOffsetMinutes) / 60);
+  const offsetSign = '-'; // EST/EDT is always behind UTC
+  const offsetHoursStr = offsetHours.toString().padStart(2, '0');
+  const offsetMinutesStr = (Math.abs(estOffsetMinutes) % 60).toString().padStart(2, '0');
+  
+  const monthStr = (month + 1).toString().padStart(2, '0');
+  const dayStr = day.toString().padStart(2, '0');
+  const hoursStr = hours.toString().padStart(2, '0');
+  const minutesStr = minutes.toString().padStart(2, '0');
+  const secondsStr = seconds.toString().padStart(2, '0');
+  
+  // Create ISO string: YYYY-MM-DDTHH:MM:SS+/-HH:MM
+  const isoString = `${year}-${monthStr}-${dayStr}T${hoursStr}:${minutesStr}:${secondsStr}${offsetSign}${offsetHoursStr}:${offsetMinutesStr}`;
+  
+  return new Date(isoString);
+}
+
+/**
+ * Gets current time as a Date object in UTC
+ * Since parseDateAsEST() converts EST to UTC, we just need current UTC time for comparison
+ */
+function getCurrentEST(): Date {
+  // parseDateAsEST() already converts EST to UTC, so we just need current UTC time
+  return new Date();
+}
+
+/**
+ * Checks if a game date/time has already passed (in EST timezone)
+ * For parlay bets with multiple game times, returns true only if ALL game times have passed
+ * Returns true if the game time(s) is/are in the past, false otherwise
+ */
+export function isGameTimePast(gameDateTime: string | string[]): boolean {
+  // Get current time in UTC (for comparison)
+  const nowUTC = getCurrentEST();
+  
+  // Handle array of game times (parlay bets)
+  if (Array.isArray(gameDateTime)) {
+    // For parlay bets: only skip if ALL game times have passed
+    // If any game time hasn't passed yet, allow notification
+    for (const gameTime of gameDateTime) {
+      const gameDate = parseDateAsEST(gameTime);
+      if (!gameDate) {
+        // If we can't parse a date, err on the side of caution and allow notification
+        continue;
+      }
+      // If this game time hasn't passed yet, don't skip the notification
+      if (gameDate >= nowUTC) {
+        return false;
+      }
+    }
+    // All game times have passed
+    return true;
+  }
+  
+  // Single game time (straight bet)
+  const gameDate = parseDateAsEST(gameDateTime);
+  if (!gameDate) {
+    // If we can't parse the date, err on the side of caution and allow notification
+    return false;
+  }
+  
+  // Compare: if game time is before current UTC time, it has passed
+  return gameDate < nowUTC;
+}
+

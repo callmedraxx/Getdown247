@@ -186,5 +186,142 @@ router.get(
   })
 );
 
+/**
+ * @openapi
+ * /api/bets/{credentialUsername}/{ticketNumber}:
+ *   delete:
+ *     summary: Delete a specific bet by credential username and ticket number
+ *     tags:
+ *       - Bets
+ *     parameters:
+ *       - in: path
+ *         name: credentialUsername
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: The credential username that owns the bet
+ *       - in: path
+ *         name: ticketNumber
+ *         required: true
+ *         schema:
+ *           type: integer
+ *         description: The ticket number of the bet to delete
+ *       - in: query
+ *         name: scope
+ *         schema:
+ *           type: string
+ *           enum: [main, angels]
+ *           default: main
+ *         description: Which scope to delete the bet from
+ *     responses:
+ *       200:
+ *         description: Bet deleted successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 message:
+ *                   type: string
+ *       404:
+ *         description: Bet not found
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 message:
+ *                   type: string
+ */
+router.delete(
+  "/:credentialUsername/:ticketNumber",
+  asyncHandler(async (req, res) => {
+    const { credentialUsername, ticketNumber } = req.params;
+    const { scope = "main" } = req.query;
+
+    const betStore = getBetStore(scope as "main" | "angels");
+    await betStore.init();
+    
+    const ticketNum = parseInt(ticketNumber, 10);
+    if (isNaN(ticketNum)) {
+      res.status(400).json({
+        success: false,
+        message: "Invalid ticket number",
+      });
+      return;
+    }
+
+    const deleted = await betStore.deleteBet(credentialUsername, ticketNum);
+    
+    if (deleted) {
+      res.json({
+        success: true,
+        message: `Bet ${ticketNum} for credential ${credentialUsername} deleted successfully`,
+      });
+    } else {
+      res.status(404).json({
+        success: false,
+        message: `Bet ${ticketNum} for credential ${credentialUsername} not found`,
+      });
+    }
+  })
+);
+
+/**
+ * @openapi
+ * /api/bets/{credentialUsername}:
+ *   delete:
+ *     summary: Delete all bets for a specific credential username
+ *     tags:
+ *       - Bets
+ *     parameters:
+ *       - in: path
+ *         name: credentialUsername
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: The credential username whose bets should be deleted
+ *       - in: query
+ *         name: scope
+ *         schema:
+ *           type: string
+ *           enum: [main, angels]
+ *           default: main
+ *         description: Which scope to delete bets from
+ *     responses:
+ *       200:
+ *         description: All bets deleted successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 message:
+ *                   type: string
+ */
+router.delete(
+  "/:credentialUsername",
+  asyncHandler(async (req, res) => {
+    const { credentialUsername } = req.params;
+    const { scope = "main" } = req.query;
+
+    const betStore = getBetStore(scope as "main" | "angels");
+    await betStore.init();
+    
+    await betStore.deleteByCredential(credentialUsername);
+    
+    res.json({
+      success: true,
+      message: `All bets for credential ${credentialUsername} deleted successfully`,
+    });
+  })
+);
+
 export default router;
 
