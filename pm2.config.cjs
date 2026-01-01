@@ -1,7 +1,7 @@
 module.exports = {
   apps: [
     {
-      name: "wager47bot",
+      name: "getdown247bot",
       script: "dist/server.js",
       instances: 1,
       exec_mode: "fork",

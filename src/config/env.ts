@@ -11,6 +11,19 @@ export const WAGER_LOGIN_URL =
 export const WAGER_OPEN_BETS_URL =
   process.env.WAGER_OPEN_BETS_URL ??
   "https://backend.wager47.com/wager/OpenBetsHelper.aspx?";
+
+// Getdown247 configuration
+export const GETDOWN_LOGIN_URL =
+  process.env.GETDOWN_LOGIN_URL ?? "https://getdown247.com";
+export const GETDOWN_OPEN_BETS_URL =
+  process.env.GETDOWN_OPEN_BETS_URL ??
+  "https://getdown247.com/Actions/api/OpenBets/OpenBets";
+export const GETDOWN_VALIDATE_TOKEN_URL =
+  process.env.GETDOWN_VALIDATE_TOKEN_URL ??
+  "https://getdown247.com/Actions/api/Login/ValidateToken";
+// Static app token for getdown247 API
+export const GETDOWN_APP_TOKEN =
+  process.env.GETDOWN_APP_TOKEN ?? "E35EA58E-245D-44F3-B51D-C3BACCB1CFD3";
 export const POLLING_INTERVAL_MS = Number(
   process.env.POLLING_INTERVAL_MS ?? 1500
 );

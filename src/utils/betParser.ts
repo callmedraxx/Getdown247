@@ -1,12 +1,65 @@
 import { ParsedBetDescription } from "../types/bet";
 
 /**
+ * Parses a getdown247 bet description string.
+ * Format: "[RBL] - DST Straight|ID:375912620 Boston Celtics vs Sacramento Kings Neemias Queta (BOS) Over 7.5 Total Rebounds"
+ */
+export function parseGetdownDescription(description: string): ParsedBetDescription {
+  // Match pattern: [TYPE] - BET_TYPE|ID:NUMBER MATCHUP PROPOSITION
+  const match = description.match(
+    /^\[([^\]]+)\]\s*-\s*([^|]+)\|ID:(\d+)\s+(.+)$/
+  );
+
+  if (match) {
+    const betType = match[2].trim(); // e.g., "DST Straight"
+    const betId = match[3]; // e.g., "375912620"
+    const restOfDescription = match[4].trim();
+
+    // Try to extract matchup and proposition
+    // Look for "vs" to split matchup from proposition
+    // Pattern: "Team1 vs Team2 PlayerName (Team) Over/Under X.X Stat"
+    const vsMatch = restOfDescription.match(/^(.+?\s+vs\s+[^\s]+)\s+(.+)$/i);
+
+    let matchup: string | undefined;
+    let proposition: string | undefined;
+
+    if (vsMatch) {
+      matchup = vsMatch[1].trim();
+      proposition = vsMatch[2].trim();
+    } else {
+      // Fallback: entire rest is the proposition
+      proposition = restOfDescription;
+    }
+
+    return {
+      playerOrTeamName: proposition || restOfDescription,
+      cleanDescription: description,
+      betType,
+      betId,
+      matchup,
+      proposition,
+    };
+  }
+
+  // Fallback: return as-is
+  return {
+    playerOrTeamName: description.trim(),
+    cleanDescription: description,
+  };
+}
+
+/**
  * Parses a bet description string to extract rotation number, player/team name, and odds.
  * Example: "[400202] SHOHEI OHTANI +165" -> { rotationNumber: "400202", playerOrTeamName: "SHOHEI OHTANI", odds: "+165" }
+ * Also handles getdown247 format.
  */
 export function parseBetDescription(
   description: string
 ): ParsedBetDescription {
+  // Check if it's getdown247 format (contains "|ID:")
+  if (description.includes("|ID:")) {
+    return parseGetdownDescription(description);
+  }
   // Match pattern like [400202] SHOHEI OHTANI +165
   const rotationMatch = description.match(/^\[(\d+)\]\s*(.+?)(\s+([+-]\d+))?$/);
   

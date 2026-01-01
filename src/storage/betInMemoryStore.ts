@@ -29,22 +29,22 @@ export class BetInMemoryStore implements BetStore {
       const existingMap =
         this.store.get(credentialUsername) ?? new Map<number, BetRecord>();
 
-      // Use ticketNumber only as key (parlay bets are merged before storage)
+      // Use TICKET_ID as key (getdown247 format)
       // Atomic check: if already exists, return null
-      if (existingMap.has(bet.TicketNumber)) {
+      if (existingMap.has(bet.TICKET_ID)) {
         return null;
       }
 
       // Atomic set: create and store the record
       const record: BetRecord = {
         credentialUsername,
-        ticketNumber: bet.TicketNumber,
+        ticketNumber: bet.TICKET_ID,
         bet,
         createdAt: new Date(),
         notificationSent: false,
       };
 
-      existingMap.set(bet.TicketNumber, record);
+      existingMap.set(bet.TICKET_ID, record);
       this.store.set(credentialUsername, existingMap);
       return record;
     });
@@ -107,22 +107,15 @@ export class BetInMemoryStore implements BetStore {
     // Apply filters
     return allRecords.filter((record) => {
       if (filter?.endDateBefore) {
-        // For parlay bets, check the earliest game time
-        const gameDateTimes = Array.isArray(record.bet.GameDateTime)
-          ? record.bet.GameDateTime
-          : [record.bet.GameDateTime];
-        const earliestGameDate = new Date(Math.min(...gameDateTimes.map(gt => new Date(gt).getTime())));
-        if (earliestGameDate >= filter.endDateBefore) {
+        // Use TRANSACTION_DATE for date filtering (getdown247 format)
+        const transactionDate = new Date(record.bet.TRANSACTION_DATE);
+        if (transactionDate >= filter.endDateBefore) {
           return false;
         }
       }
       if (filter?.endDateAfter) {
-        // For parlay bets, check the latest game time
-        const gameDateTimes = Array.isArray(record.bet.GameDateTime)
-          ? record.bet.GameDateTime
-          : [record.bet.GameDateTime];
-        const latestGameDate = new Date(Math.max(...gameDateTimes.map(gt => new Date(gt).getTime())));
-        if (latestGameDate <= filter.endDateAfter) {
+        const transactionDate = new Date(record.bet.TRANSACTION_DATE);
+        if (transactionDate <= filter.endDateAfter) {
           return false;
         }
       }

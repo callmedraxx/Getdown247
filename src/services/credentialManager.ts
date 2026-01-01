@@ -5,11 +5,12 @@ import {
   CredentialRecord,
   CredentialStore,
 } from "../types/credential";
-import { WagerLoginService } from "./wagerLoginService";
+import { GetdownLoginService } from "./getdownLoginService";
 
 export interface SanitizedCredential {
   username: string;
   cookie: string;
+  playerToken?: string;
   lastVerifiedAt: Date;
   createdAt: Date;
 }
@@ -17,6 +18,7 @@ export interface SanitizedCredential {
 const sanitize = (record: CredentialRecord): SanitizedCredential => ({
   username: record.username,
   cookie: record.cookie,
+  playerToken: record.playerToken,
   lastVerifiedAt: record.lastVerifiedAt,
   createdAt: record.createdAt,
 });
@@ -40,13 +42,13 @@ export type CredentialEventPayload = SanitizedCredential;
 
 export class CredentialManager extends EventEmitter {
   private readonly store: CredentialStore;
-  private readonly loginService: WagerLoginService;
+  private readonly loginService: GetdownLoginService;
   private readonly mainManager?: CredentialManager;
   private initialized = false;
 
   constructor(
     store: CredentialStore,
-    loginService: WagerLoginService = new WagerLoginService(),
+    loginService: GetdownLoginService = new GetdownLoginService(),
     mainManager?: CredentialManager
   ) {
     super();
@@ -199,8 +201,11 @@ export class CredentialManager extends EventEmitter {
     );
 
     let cookie: string;
+    let playerToken: string | undefined;
     try {
-      ({ cookie } = await this.loginService.login(username, password));
+      const result = await this.loginService.login(username, password);
+      cookie = result.cookie;
+      playerToken = result.playerToken;
     } catch (error) {
       console.error(
         `[CredentialManager] Login verification failed for "${username}"`,
@@ -216,6 +221,7 @@ export class CredentialManager extends EventEmitter {
       username,
       password,
       cookie,
+      playerToken,
       createdAt: now,
       lastVerifiedAt: now,
     };
@@ -234,7 +240,7 @@ export const credentialManager = new CredentialManager(mainStore);
 const angelStore = getCredentialStore("angels");
 export const angelCredentialManager = new CredentialManager(
   angelStore,
-  new WagerLoginService(),
+  new GetdownLoginService(),
   credentialManager
 );
 

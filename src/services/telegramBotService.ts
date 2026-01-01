@@ -12,7 +12,7 @@ import { CredentialManager, CredentialError } from "./credentialManager";
 import type { CredentialEventPayload, SanitizedCredential } from "./credentialManager";
 import type { BetRecord, BetStore } from "../types/bet";
 import type { ChatSubscriptionStore } from "../types/chatSubscription";
-import { parseBetDescription, formatPlacedDate, formatGameDate, isGameTimePast } from "../utils/betParser";
+import { parseGetdownDescription, formatPlacedDate } from "../utils/betParser";
 
 type BotScope = "main" | "angels";
 
@@ -1302,16 +1302,7 @@ export class TelegramCredentialBotService {
       return;
     }
 
-    // Filter: Skip notification if game time has already passed (EST timezone)
-    if (isGameTimePast(record.bet.GameDateTime)) {
-      console.info(
-        `[${this.scope}] Skipping notification for bet ${record.ticketNumber} - game time has passed (${record.bet.GameDateTime})`
-      );
-      return;
-    }
-
     // Additional safeguard: Check if we've already notified about this bet recently
-    // Parlay bets are merged before storage, so ticketNumber is unique
     const notificationKey = `${record.credentialUsername}:${record.ticketNumber}`;
     const now = Date.now();
     const lastNotified = this.notifiedBets.get(notificationKey);
@@ -1338,7 +1329,6 @@ export class TelegramCredentialBotService {
     }
 
     // Mark as notified BEFORE sending (prevents duplicates if same bet comes in again while sending)
-    // Individual chat sends will also mark as notified on success to handle partial failures
     this.notifiedBets.set(notificationKey, now);
 
     // Clean up old entries (older than dedup window)
@@ -1357,71 +1347,57 @@ export class TelegramCredentialBotService {
     }
 
     const bet = record.bet;
-    const placedDate = formatPlacedDate(bet.PlacedDate);
     
-    // Handle parlay bets (array of DetailDescription) vs single bets
-    const detailDescriptions = Array.isArray(bet.DetailDescription)
-      ? bet.DetailDescription
-      : [bet.DetailDescription];
+    // Format transaction date
+    const placedDate = formatPlacedDate(bet.TRANSACTION_DATE);
     
-    // Handle game times (array for parlay bets, single string for straight bets)
-    const gameDateTimes = Array.isArray(bet.GameDateTime)
-      ? bet.GameDateTime
-      : [bet.GameDateTime];
+    // Get descriptions (DESCRIPTION is already an array in getdown247 format)
+    const descriptions = bet.DESCRIPTION;
+    const isParlay = bet.IS_PARLAY === 1 || descriptions.length > 1;
     
-    const isParlay = detailDescriptions.length > 1;
-    const headerDesc = bet.HeaderDescription;
+    // Parse all descriptions
+    const parsedDescriptions = descriptions.map(desc => parseGetdownDescription(desc));
     
-    // Parse all descriptions for parlay bets
-    const parsedDescriptions = detailDescriptions.map(desc => parseBetDescription(desc));
-    
-    // Format game dates
-    const formattedGameDates = gameDateTimes.map(gameTime => formatGameDate(gameTime));
-    
-    // Build description section
-    const descriptionLines: string[] = [headerDesc];
+    // Build description section - exclude money-related info
+    const descriptionLines: string[] = [];
     
     if (isParlay) {
-      // For parlay bets, show all legs numbered with their game times
+      // For parlay bets, show all legs numbered
       parsedDescriptions.forEach((parsed, index) => {
         const legNum = index + 1;
-        const legDesc = parsed.rotationNumber || parsed.odds
-          ? `${parsed.rotationNumber ? `[${parsed.rotationNumber}] ` : ""}${parsed.playerOrTeamName}${parsed.odds ? ` ${parsed.odds}` : ""}`
-          : parsed.playerOrTeamName || detailDescriptions[index];
-        const legGameTime = formattedGameDates[index] || formattedGameDates[0] || 'N/A';
-        descriptionLines.push(`Leg ${legNum}: ${legDesc} (${legGameTime})`);
+        // Show matchup and proposition if available, otherwise the full description
+        const legDesc = parsed.matchup && parsed.proposition
+          ? `${parsed.matchup} - ${parsed.proposition}`
+          : parsed.playerOrTeamName;
+        descriptionLines.push(`Leg ${legNum}: ${legDesc}`);
       });
     } else {
       // Single bet
       const parsed = parsedDescriptions[0];
-      const singleDesc = parsed.rotationNumber || parsed.odds
-        ? `${parsed.rotationNumber ? `[${parsed.rotationNumber}] ` : ""}${parsed.playerOrTeamName}${parsed.odds ? ` ${parsed.odds}` : ""}`
-        : parsed.playerOrTeamName || detailDescriptions[0];
-      descriptionLines.push(singleDesc);
+      if (parsed.matchup && parsed.proposition) {
+        descriptionLines.push(`${parsed.matchup}`);
+        descriptionLines.push(`${parsed.proposition}`);
+      } else {
+        descriptionLines.push(parsed.playerOrTeamName);
+      }
     }
 
-    // Format the message with emojis and nice formatting
-    const gameDateSection = isParlay 
-      ? formattedGameDates.map((date, idx) => `⏰ *Game ${idx + 1}:* ${date}`).join('\n')
-      : `⏰ *Game Date:* ${formattedGameDates[0]}`;
-
+    // Format the message with emojis - NO MONEY FIELDS
     const message = [
       `🎯 *NEW OPEN BET DETECTED*`,
       `━━━━━━━━━━━━━━━━━━━━`,
       ``,
       `👤 *Account:* \`${credential.username}\``,
-      `🎫 *Ticket #${bet.TicketNumber}*${isParlay ? ` (${detailDescriptions.length}-Leg Parlay)` : ''}`,
+      `🎫 *Ticket #${bet.TICKET_ID}*${isParlay ? ` (${descriptions.length}-Leg Parlay)` : ''}`,
       ``,
       `📅 *Placed:* ${placedDate}`,
-      gameDateSection,
+      `📋 *Type:* ${bet.TRANSACTION_TYPE_DESCRIPTION}`,
+      `📊 *Status:* ${bet.TRANSACTION_STATUS_DESCRIPTION}`,
       ``,
-      `📋 *Description:*`,
+      `📝 *Description:*`,
       `\`\`\``,
       ...descriptionLines,
       `\`\`\``,
-      ``,
-      bet.DetailResult ? `📊 *Status:* ${bet.DetailResult}` : undefined,
-      bet.GameDescription ? `ℹ️ *Game Info:*\n${bet.GameDescription}` : undefined,
       ``,
       `━━━━━━━━━━━━━━━━━━━━`,
     ]

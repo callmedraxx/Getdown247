@@ -3,7 +3,9 @@ import { EventEmitter } from "events";
 import {
   POLLING_INTERVAL_MS,
   POLLING_REQUEST_TIMEOUT_MS,
-  WAGER_OPEN_BETS_URL,
+  GETDOWN_OPEN_BETS_URL,
+  GETDOWN_APP_TOKEN,
+  GETDOWN_VALIDATE_TOKEN_URL,
 } from "../config/env";
 import { getBetStore } from "../storage";
 import {
@@ -12,7 +14,6 @@ import {
   CredentialEventPayload,
 } from "./credentialManager";
 import { BetRecord, BetStore, OpenBet } from "../types/bet";
-import { mergeParlayBets } from "../utils/betMerger";
 
 interface PollingHandle {
   timer: NodeJS.Timeout;
@@ -22,15 +23,26 @@ interface PollingHandle {
 const DEFAULT_HEADERS = {
   Accept: "application/json, text/plain, */*",
   "Accept-Language": "en-US,en;q=0.9",
-  "Sec-Ch-Ua": '"Not_A Brand";v="99", "Chromium";v="142"',
+  "Accept-Encoding": "gzip, deflate, br",
+  "Sec-Ch-Ua": '"Google Chrome";v="143", "Chromium";v="143", "Not A(Brand";v="24"',
   "Sec-Ch-Ua-Mobile": "?0",
   "Sec-Ch-Ua-Platform": '"macOS"',
+  "Sec-Ch-Ua-Full-Version": "143.0.7499.170",
+  "Sec-Ch-Ua-Full-Version-List": '"Google Chrome";v="143.0.7499.170", "Chromium";v="143.0.7499.170", "Not A(Brand";v="24.0.0.0"',
+  "Sec-Ch-Ua-Arch": '"x86"',
+  "Sec-Ch-Ua-Bitness": '"64"',
+  "Sec-Ch-Ua-Model": '""',
+  "Sec-Ch-Ua-Platform-Version": '"15.3.1"',
   "Sec-Fetch-Site": "same-origin",
   "Sec-Fetch-Mode": "cors",
   "Sec-Fetch-Dest": "empty",
-  Referer: "https://backend.wager47.com/wager/OpenBets.aspx",
+  Referer: "https://getdown247.com/BetSlip/",
   "User-Agent":
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+  Apptoken: GETDOWN_APP_TOKEN,
+  "Locker-Captcha-Validated": "",
+  "Locker-Status": "",
+  Priority: "u=1, i",
 };
 
 type PollingScope = "main" | "angels";
@@ -50,7 +62,7 @@ interface PollingServiceOptions {
   betStore: BetStore;
   pollIntervalMs?: number;
   requestTimeoutMs?: number;
-  wagerOpenBetsUrl?: string;
+  openBetsUrl?: string;
   cookieRefreshIntervalMs?: number;
 }
 
@@ -66,7 +78,7 @@ class ScopedPollingService extends EventEmitter {
   private readonly betStore: BetStore;
   private readonly pollIntervalMs: number;
   private readonly requestTimeoutMs: number;
-  private readonly wagerOpenBetsUrl: string;
+  private readonly openBetsUrl: string;
   private readonly cookieRefreshIntervalMs: number;
   private readonly pollingHandles = new Map<string, PollingHandle>();
   // Track ongoing polls per credential to prevent concurrent polling of the SAME credential
@@ -85,7 +97,7 @@ class ScopedPollingService extends EventEmitter {
     this.pollIntervalMs = options.pollIntervalMs ?? POLLING_INTERVAL_MS;
     this.requestTimeoutMs =
       options.requestTimeoutMs ?? POLLING_REQUEST_TIMEOUT_MS;
-    this.wagerOpenBetsUrl = options.wagerOpenBetsUrl ?? WAGER_OPEN_BETS_URL;
+    this.openBetsUrl = options.openBetsUrl ?? GETDOWN_OPEN_BETS_URL;
     this.cookieRefreshIntervalMs = options.cookieRefreshIntervalMs ?? COOKIE_REFRESH_INTERVAL_MS;
   }
 
@@ -348,13 +360,21 @@ class ScopedPollingService extends EventEmitter {
       `[${this.scope}] Polling credential "${credential.username}"`
     );
 
+    // Build headers with player token if available
+    const headers: Record<string, string> = {
+      ...DEFAULT_HEADERS,
+      Cookie: credential.cookie,
+    };
+    
+    // Add player token header if available
+    if (credential.playerToken) {
+      headers["Playertoken"] = credential.playerToken;
+    }
+
     let response;
     try {
-      response = await axios.get(this.wagerOpenBetsUrl, {
-        headers: {
-          ...DEFAULT_HEADERS,
-          Cookie: credential.cookie,
-        },
+      response = await axios.get(this.openBetsUrl, {
+        headers,
         responseType: "json",
         timeout: this.requestTimeoutMs,
         validateStatus: (status) => status >= 200 && status < 400,
@@ -372,70 +392,65 @@ class ScopedPollingService extends EventEmitter {
     const finalUrl = (response.request as any)?.res?.responseUrl || 
                      (response.request as any)?.responseURL ||
                      response.config?.url;
-    const requestUrl = this.wagerOpenBetsUrl;
-    if (finalUrl && typeof finalUrl === 'string' && !finalUrl.includes('OpenBetsHelper.aspx')) {
+    const requestUrl = this.openBetsUrl;
+    if (finalUrl && typeof finalUrl === 'string' && !finalUrl.includes('OpenBets')) {
       // Response was redirected to a different page (likely login page)
       throw new Error(`Cookie expired - response redirected from ${requestUrl} to ${finalUrl}`);
     }
 
-    const data = response.data as { result?: OpenBet[] };
+    // getdown247 returns a direct array, not wrapped in { result: [...] }
+    const data = response.data;
     
     // Log detailed response info for debugging
-    if (!data || typeof data !== 'object') {
+    if (!data) {
       console.warn(
-        `[${this.scope}] Unexpected API response format for credential "${credential.username}":`,
-        typeof data,
-        data
+        `[${this.scope}] Empty API response for credential "${credential.username}"`
       );
     }
     
-    const rawResults = Array.isArray(data.result) ? data.result : [];
+    // Handle both array format (getdown247) and { result: [...] } format (legacy)
+    const bets: OpenBet[] = Array.isArray(data) 
+      ? data 
+      : (Array.isArray((data as any)?.result) ? (data as any).result : []);
     
     // Log more details when no results are returned
-    if (rawResults.length === 0) {
+    if (bets.length === 0) {
       console.info(
-        `[${this.scope}] Polling credential "${credential.username}" returned 0 raw result(s). Response status: ${response.status}, Response keys: ${data ? Object.keys(data).join(', ') : 'null'}`
+        `[${this.scope}] Polling credential "${credential.username}" returned 0 bet(s). Response status: ${response.status}`
       );
     } else {
       console.info(
-        `[${this.scope}] Polling credential "${credential.username}" returned ${rawResults.length} raw result(s)`
+        `[${this.scope}] Polling credential "${credential.username}" returned ${bets.length} bet(s)`
       );
     }
 
-    // Merge parlay bets (same TicketNumber, different DetailDescription) into single bets
-    const mergedBets = mergeParlayBets(rawResults);
-    console.info(
-      `[${this.scope}] Merged ${rawResults.length} raw bets into ${mergedBets.length} bet(s) (including parlay merges)`
-    );
-
     // Process bets from the same credential sequentially to prevent race conditions
-    // Note: Duplicate detection uses ticket number only (parlay bets are merged before storage)
-    // Different credentials process their bets in parallel (each has its own lock in storage)
-    for (const bet of mergedBets) {
+    // Note: getdown247 format already has DESCRIPTION as an array (no merging needed)
+    for (const bet of bets) {
       const record = await this.betStore.recordBetIfNew(
         credential.username,
         bet
       );
 
       if (record) {
-        const descriptionPreview = Array.isArray(bet.DetailDescription)
-          ? `${bet.DetailDescription.length} leg(s)`
-          : bet.DetailDescription.substring(0, 50);
+        const descriptionPreview = bet.DESCRIPTION.length > 0
+          ? `${bet.DESCRIPTION.length} leg(s): ${bet.DESCRIPTION[0].substring(0, 50)}`
+          : "No description";
         console.log(
           `[${this.scope}] Stored new bet for ${record.credentialUsername} with ticket number ${record.ticketNumber} (${descriptionPreview}...)`
         );
         this.notifyNewBet(record, credential);
       } else {
-        const descriptionPreview = Array.isArray(bet.DetailDescription)
-          ? `${bet.DetailDescription.length} leg(s)`
-          : bet.DetailDescription.substring(0, 50);
+        const descriptionPreview = bet.DESCRIPTION.length > 0
+          ? `${bet.DESCRIPTION.length} leg(s): ${bet.DESCRIPTION[0].substring(0, 50)}`
+          : "No description";
         console.info(
-          `[${this.scope}] Duplicate bet ignored for ${credential.username} (ticket ${bet.TicketNumber}, ${descriptionPreview}...)`
+          `[${this.scope}] Duplicate bet ignored for ${credential.username} (ticket ${bet.TICKET_ID}, ${descriptionPreview}...)`
         );
       }
     }
 
-    if (mergedBets.length === 0) {
+    if (bets.length === 0) {
       console.info(
         `[${this.scope}] No new bets found for ${credential.username}`
       );
@@ -485,6 +500,47 @@ class ScopedPollingService extends EventEmitter {
       }
     }
     return false;
+  }
+
+  /**
+   * Validates the player token with the getdown247 API
+   * Returns true if the token is valid, false otherwise
+   */
+  private async validateToken(credential: CredentialEventPayload): Promise<boolean> {
+    if (!credential.playerToken) {
+      console.warn(
+        `[${this.scope}] No player token available for credential "${credential.username}"`
+      );
+      return false;
+    }
+
+    try {
+      const response = await axios.post(
+        GETDOWN_VALIDATE_TOKEN_URL,
+        JSON.stringify(credential.playerToken),
+        {
+          headers: {
+            ...DEFAULT_HEADERS,
+            Cookie: credential.cookie,
+            Playertoken: credential.playerToken,
+          },
+          timeout: this.requestTimeoutMs,
+          validateStatus: (status) => status >= 200 && status < 400,
+        }
+      );
+
+      console.info(
+        `[${this.scope}] Token validation for "${credential.username}": status=${response.status}`
+      );
+
+      return response.status === 200;
+    } catch (error) {
+      console.error(
+        `[${this.scope}] Token validation failed for "${credential.username}":`,
+        error instanceof Error ? error.message : String(error)
+      );
+      return false;
+    }
   }
 }
 

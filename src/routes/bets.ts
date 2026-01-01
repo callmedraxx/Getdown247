@@ -136,10 +136,7 @@ router.get(
           record: {
             ...payload.record,
             createdAt: payload.record.createdAt.toISOString(),
-            bet: {
-              ...payload.record.bet,
-              GameDateTime: payload.record.bet.GameDateTime,
-            },
+            bet: payload.record.bet,
           },
           credential: payload.credential,
         });

@@ -2,6 +2,7 @@ export interface CredentialRecord {
   username: string;
   password: string;
   cookie: string;
+  playerToken?: string;  // Token used for API authentication on getdown247
   lastVerifiedAt: Date;
   createdAt: Date;
 }
