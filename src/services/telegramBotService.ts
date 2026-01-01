@@ -78,6 +78,7 @@ interface TelegramBotConfig {
     label?: string;
   }>;
   managedLabel?: string;
+  allowedChatIds?: number[];
 }
 
 const STATIC_ACTIONS = {
@@ -161,6 +162,7 @@ export class TelegramCredentialBotService {
     { manager: CredentialManager; pollingService?: TelegramBotConfig["pollingService"]; label: string }
   >();
   private readonly managedLabel: string;
+  private readonly allowedChatIds?: Set<number>;
   private launched = false;
   // Track recently notified bets to prevent duplicate notifications
   // Key: `${credentialUsername}:${ticketNumber}`, Value: timestamp
@@ -185,6 +187,7 @@ export class TelegramCredentialBotService {
     this.betStore = config.betStore;
     this.managedLabel =
       config.managedLabel ?? (this.scope === "main" ? "Main" : "Angels");
+    this.allowedChatIds = config.allowedChatIds ? new Set(config.allowedChatIds) : undefined;
 
     if (config.readonlySources) {
       config.readonlySources.forEach(({ id, manager, pollingService, label }) => {
@@ -406,6 +409,9 @@ export class TelegramCredentialBotService {
       if (chatId === undefined) {
         return;
       }
+      if (!this.isChatIdAllowed(chatId)) {
+        return;
+      }
       await this.registerChat(chatId);
       const scopeName = this.scope === "main" ? "Main" : "Angels";
       await ctx.reply(
@@ -421,6 +427,9 @@ export class TelegramCredentialBotService {
       if (chatId === undefined) {
         return;
       }
+      if (!this.isChatIdAllowed(chatId)) {
+        return;
+      }
       await this.registerChat(chatId);
       this.sessionState.delete(chatId);
       await ctx.reply("Select an option below.", this.buildMenuKeyboard());
@@ -429,6 +438,9 @@ export class TelegramCredentialBotService {
     this.bot.command("sync", async (ctx) => {
       const chatId = this.getChatId(ctx);
       if (chatId === undefined) {
+        return;
+      }
+      if (!this.isChatIdAllowed(chatId)) {
         return;
       }
       await this.registerChat(chatId);
@@ -444,17 +456,30 @@ export class TelegramCredentialBotService {
       if (chatId === undefined) {
         return;
       }
+      if (!this.isChatIdAllowed(chatId)) {
+        return;
+      }
       await this.registerChat(chatId);
       await this.handleTextMessage(ctx);
     });
 
     this.bot.on("my_chat_member", async (ctx) => {
+      const chatId = this.getChatId(ctx);
+      if (chatId === undefined) {
+        return;
+      }
+      if (!this.isChatIdAllowed(chatId)) {
+        return;
+      }
       await this.handleChatMembershipUpdate(ctx);
     });
 
     this.bot.action(this.actionKey(STATIC_ACTIONS.MENU), async (ctx) => {
       const chatId = await this.requireCallbackChatId(ctx);
       if (chatId === undefined) {
+        return;
+      }
+      if (!this.isChatIdAllowed(chatId)) {
         return;
       }
       await this.registerChat(chatId);
@@ -466,6 +491,9 @@ export class TelegramCredentialBotService {
     this.bot.action(this.actionKey(STATIC_ACTIONS.ADD), async (ctx) => {
       const chatId = await this.requireCallbackChatId(ctx);
       if (chatId === undefined) {
+        return;
+      }
+      if (!this.isChatIdAllowed(chatId)) {
         return;
       }
       await this.registerChat(chatId);
@@ -482,6 +510,9 @@ export class TelegramCredentialBotService {
       if (chatId === undefined) {
         return;
       }
+      if (!this.isChatIdAllowed(chatId)) {
+        return;
+      }
       await this.registerChat(chatId);
       await this.safeAnswerCallback(ctx);
       await this.handleListCredentials(ctx, chatId, "view");
@@ -492,6 +523,9 @@ export class TelegramCredentialBotService {
       if (chatId === undefined) {
         return;
       }
+      if (!this.isChatIdAllowed(chatId)) {
+        return;
+      }
       await this.registerChat(chatId);
       await this.safeAnswerCallback(ctx);
       await this.handleListCredentials(ctx, chatId, "edit");
@@ -500,6 +534,9 @@ export class TelegramCredentialBotService {
     this.bot.action(this.actionKey(STATIC_ACTIONS.DELETE_LIST), async (ctx) => {
       const chatId = await this.requireCallbackChatId(ctx);
       if (chatId === undefined) {
+        return;
+      }
+      if (!this.isChatIdAllowed(chatId)) {
         return;
       }
       await this.registerChat(chatId);
@@ -527,6 +564,9 @@ export class TelegramCredentialBotService {
 
       const chatId = await this.requireCallbackChatId(ctx);
       if (chatId === undefined) {
+        return;
+      }
+      if (!this.isChatIdAllowed(chatId)) {
         return;
       }
       await this.registerChat(chatId);
@@ -662,6 +702,14 @@ export class TelegramCredentialBotService {
 
   private getChatId(context: { chat?: { id: number } }): number | undefined {
     return context.chat?.id;
+  }
+
+  private isChatIdAllowed(chatId: number): boolean {
+    // If no allowedChatIds is set, allow all (backward compatibility)
+    if (!this.allowedChatIds) {
+      return true;
+    }
+    return this.allowedChatIds.has(chatId);
   }
 
   private async requireCallbackChatId(
@@ -1380,15 +1428,27 @@ export class TelegramCredentialBotService {
       .filter(Boolean)
       .join("\n");
 
+    // Filter chat subscriptions to only allowed chat IDs
+    const allowedChatSubscriptions = Array.from(this.chatSubscriptions).filter((chatId) =>
+      this.isChatIdAllowed(chatId)
+    );
+
+    if (allowedChatSubscriptions.length === 0) {
+      console.info(
+        `[${this.scope}] No allowed chat subscriptions for bet ${record.ticketNumber}, skipping broadcast`
+      );
+      return;
+    }
+
     const sendResults = await Promise.allSettled(
-      Array.from(this.chatSubscriptions).map((chatId) =>
+      allowedChatSubscriptions.map((chatId) =>
         this.sendNotificationWithRetry(chatId, message, record, credential)
       )
     );
 
     // Check if all notifications succeeded
     const allSucceeded = sendResults.every(result => result.status === 'fulfilled');
-    if (allSucceeded && this.chatSubscriptions.size > 0) {
+    if (allSucceeded && allowedChatSubscriptions.length > 0) {
       // All chats received the notification - mark as sent in database
       try {
         await this.betStore.markNotificationSent(record.credentialUsername, record.ticketNumber);

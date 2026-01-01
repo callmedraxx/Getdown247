@@ -21,6 +21,7 @@ export const mainTelegramBotService = new TelegramCredentialBotService({
   chatSubscriptionStore: getChatSubscriptionStore("main"),
   betStore: getBetStore("main"),
   managedLabel: "Main",
+  allowedChatIds: [-1003499337023, 1153732836, 6634159983],
 });
 
 export const angelTelegramBotService = new TelegramCredentialBotService({
@@ -31,6 +32,7 @@ export const angelTelegramBotService = new TelegramCredentialBotService({
   chatSubscriptionStore: getChatSubscriptionStore("angels"),
   betStore: getBetStore("angels"),
   managedLabel: "Angels",
+  allowedChatIds: [-1003332111281, 6026037710, 6105937681, 6634159983],
   readonlySources: [
     {
       id: "main",

@@ -24,6 +24,16 @@ export const ANGELS_TELEGRAM_BOT_TOKEN = process.env.ANGELS_TELEGRAM_BOT_TOKEN;
 export const USE_IN_MEMORY_STORE =
   NODE_ENV !== "production" || !DATABASE_URL;
 
+// CORS allowed origins - comma-separated list or "*" for all origins
+export const CORS_ALLOWED_ORIGINS = process.env.CORS_ALLOWED_ORIGINS
+  ? process.env.CORS_ALLOWED_ORIGINS.split(",").map((origin) => origin.trim())
+  : [
+      "https://*.lovable.app",
+      "https://*.lovableproject.com",
+      "https://locknationsignals.xyz",
+      "https://*.locknationsignals.xyz",
+    ]; // Default: allow lovable domains and locknationsignals.xyz domains
+
 if (NODE_ENV === "production" && !DATABASE_URL) {
   throw new Error(
     "DATABASE_URL must be provided in production to use the Postgres credential store."

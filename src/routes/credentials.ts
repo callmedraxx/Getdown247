@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from "express";
-import { credentialManager } from "../services/credentialManager";
+import { credentialManager, angelCredentialManager } from "../services/credentialManager";
 
 const router = Router();
 
@@ -166,6 +166,49 @@ router.delete(
     const { username } = req.params;
     await credentialManager.deleteCredential(username);
     res.status(204).send();
+  })
+);
+
+/**
+ * @openapi
+ * /api/credentials/usernames:
+ *   get:
+ *     summary: Get list of available account usernames (without sensitive data)
+ *     tags:
+ *       - Credentials
+ *     parameters:
+ *       - in: query
+ *         name: scope
+ *         schema:
+ *           type: string
+ *           enum: [main, angels]
+ *           default: main
+ *         description: Which scope to fetch usernames from
+ *     responses:
+ *       200:
+ *         description: A list of usernames only (no cookies or passwords)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: string
+ */
+router.get(
+  "/usernames",
+  asyncHandler(async (req, res) => {
+    const { scope = "main" } = req.query;
+    
+    const manager = scope === "angels" ? angelCredentialManager : credentialManager;
+    const credentials = await manager.listCredentials();
+    
+    // Extract only usernames
+    const usernames = credentials.map((cred) => cred.username);
+    
+    res.json({ data: usernames });
   })
 );
 

@@ -502,12 +502,34 @@ export class BetPostgresStore implements BetStore {
     let paramIndex = 1;
 
     if (filter?.endDateBefore) {
-      conditions.push(`game_date_time < $${paramIndex}`);
+      // Extract dates from JSONB (handles both scalar string and array)
+      // Normalize to array first, then extract minimum date
+      conditions.push(`
+        (SELECT MIN(value::timestamptz)
+         FROM jsonb_array_elements_text(
+           CASE 
+             WHEN jsonb_typeof(game_date_time) = 'array' 
+             THEN game_date_time 
+             ELSE jsonb_build_array(game_date_time)
+           END
+         ) AS value) < $${paramIndex}
+      `);
       params.push(filter.endDateBefore);
       paramIndex++;
     }
     if (filter?.endDateAfter) {
-      conditions.push(`game_date_time > $${paramIndex}`);
+      // Extract dates from JSONB (handles both scalar string and array)
+      // Normalize to array first, then extract maximum date
+      conditions.push(`
+        (SELECT MAX(value::timestamptz)
+         FROM jsonb_array_elements_text(
+           CASE 
+             WHEN jsonb_typeof(game_date_time) = 'array' 
+             THEN game_date_time 
+             ELSE jsonb_build_array(game_date_time)
+           END
+         ) AS value) > $${paramIndex}
+      `);
       params.push(filter.endDateAfter);
       paramIndex++;
     }
